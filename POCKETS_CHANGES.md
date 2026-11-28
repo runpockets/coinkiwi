@@ -13,3 +13,4 @@ lines added since the last Update as that version's summary.
 - Stack mobile footer brand, tagline, timestamp, and API key link cleanly without wrapping collisions
 - Center mobile footer content with balanced tagline wrapping
 - Add optional server-side background refresh and topbar last-updated indicator
+- Bump CoinKiwi release version to 1.1.0
