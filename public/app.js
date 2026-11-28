@@ -54,6 +54,8 @@ const state = {
     coinLimit: 1000,
     refreshIntervalSec: 180,
     autoRefresh: false,
+    backgroundRefresh: false,
+    backgroundRefreshIntervalSec: 1800,
     dailyCreditLimit: 10_000,
     portfolioSortKey: DEFAULT_PORTFOLIO_SORT.key,
     portfolioSortDir: DEFAULT_PORTFOLIO_SORT.dir,
@@ -119,6 +121,7 @@ const state = {
 let stickyScrollHandler = null;
 let autoRefreshTimer = null;
 let nextAutoRefreshAt = 0;
+let lastVisibilitySyncAt = 0;
 let isLoadingData = false;
 let prevPrices = new Map();
 let priceFlash = new Map();
@@ -443,7 +446,10 @@ function formatIntervalLabel(sec) {
   const s = Number(sec) || 180;
   if (s < 60) return `${s}s`;
   const mins = Math.round(s / 60);
-  return `${mins}m`;
+  if (mins < 60) return `${mins}m`;
+  const hrs = Math.floor(mins / 60);
+  const remMins = mins % 60;
+  return remMins ? `${hrs}h ${remMins}m` : `${hrs}h`;
 }
 
 function formatCountdown(ms) {
@@ -591,7 +597,36 @@ function timeAgo(ts) {
   const mins = Math.round(secs / 60);
   if (mins < 60) return `${mins}m ago`;
   const hrs = Math.round(mins / 60);
-  return `${hrs}h ago`;
+  if (hrs < 24) return `${hrs}h ago`;
+  const days = Math.round(hrs / 24);
+  return `${days}d ago`;
+}
+
+function formatExactRefreshTime(ts) {
+  if (!ts) return "";
+  try {
+    const d = new Date(ts);
+    const now = new Date();
+    const sameDay =
+      d.getFullYear() === now.getFullYear() &&
+      d.getMonth() === now.getMonth() &&
+      d.getDate() === now.getDate();
+    if (sameDay) {
+      return d.toLocaleTimeString([], {
+        hour: "numeric",
+        minute: "2-digit",
+        second: "2-digit",
+      });
+    }
+    return d.toLocaleString([], {
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+    });
+  } catch {
+    return "";
+  }
 }
 
 async function apiJson(path, options = {}) {
@@ -1153,14 +1188,56 @@ function renderSampleWatermark() {
 
 function updateFooterTimestamp() {
   const footerUpdated = document.getElementById("footer-updated");
+  const topbarUpdated = document.getElementById("topbar-updated");
+  const topbarPrefix = document.getElementById("topbar-updated-prefix");
+  const topbarTime = document.getElementById("topbar-updated-time");
   const fetchedAt = state.markets?.meta?.fetchedAt || state.overview?.meta?.fetchedAt;
+  const isSample = Boolean(state.markets?.meta?.isSample);
+  const isStale = Boolean(state.markets?.meta?.isStale);
+
   if (footerUpdated && fetchedAt) {
-    const modeTag = state.markets?.meta?.isSample
+    const modeTag = isSample
       ? "Sample data"
-      : state.markets?.meta?.isStale
+      : isStale
         ? "Cached (stale)"
         : "Live Coin Watch";
     footerUpdated.textContent = `${modeTag} · Updated ${timeAgo(fetchedAt)}`;
+  }
+
+  if (topbarUpdated && topbarTime) {
+    if (!fetchedAt) {
+      topbarUpdated.classList.add("ck-hidden");
+      return;
+    }
+    const wasHidden = topbarUpdated.classList.contains("ck-hidden");
+    const rel = timeAgo(fetchedAt);
+    const exact = formatExactRefreshTime(fetchedAt);
+    if (topbarPrefix) {
+      topbarPrefix.textContent = isStale ? "Stale · " : "Updated ";
+    }
+    topbarTime.textContent = rel;
+    topbarUpdated.classList.toggle("is-stale", isStale);
+    topbarUpdated.classList.remove("ck-hidden");
+
+    const modeLabel = isSample
+      ? "Sample data"
+      : isStale
+        ? "Cached (stale)"
+        : "Live Coin Watch";
+    const bgActive =
+      Boolean(state.preferences.backgroundRefresh) &&
+      Boolean(state.status?.configured) &&
+      !state.status?.previewGatewayMode;
+    const bgSuffix = bgActive
+      ? ` · Background pull every ${formatIntervalLabel(state.preferences.backgroundRefreshIntervalSec)}`
+      : "";
+    topbarUpdated.title = exact
+      ? `Last refreshed at ${exact} (${rel}) · ${modeLabel}${bgSuffix}`
+      : `Last refreshed ${rel} · ${modeLabel}${bgSuffix}`;
+
+    if (wasHidden) {
+      syncGlobalStatsScroll?.();
+    }
   }
 }
 
@@ -4052,7 +4129,7 @@ function toggleSettingsPopover() {
         }
         ${
           st?.quota
-            ? `<br/>Pulling <strong>${st.quota.coinLimit.toLocaleString()} coins</strong> · TTL <strong>${formatIntervalLabel(st.quota.refreshIntervalSec)}</strong>${st.quota.autoRefresh ? " (auto)" : ""}<br/><strong>${st.quota.refreshesRemainingToday.toLocaleString()}</strong> refreshes left today (${st.quota.dailyCreditsRemaining.toLocaleString()} / ${st.quota.dailyCreditsLimit.toLocaleString()} cr)`
+            ? `<br/>Pulling <strong>${st.quota.coinLimit.toLocaleString()} coins</strong> · TTL <strong>${formatIntervalLabel(st.quota.refreshIntervalSec)}</strong>${st.quota.autoRefresh ? " (auto)" : ""}${st.quota.backgroundRefresh ? ` · Bg <strong>${formatIntervalLabel(st.quota.backgroundRefreshIntervalSec)}</strong>` : ""}<br/><strong>${st.quota.refreshesRemainingToday.toLocaleString()}</strong> refreshes left today (${st.quota.dailyCreditsRemaining.toLocaleString()} / ${st.quota.dailyCreditsLimit.toLocaleString()} cr)`
             : ""
         }
       </div>
@@ -4166,6 +4243,8 @@ function openApiKeyModal(initialTab = null) {
     coinLimit: state.preferences.coinLimit || 1000,
     refreshIntervalSec: state.preferences.refreshIntervalSec || 180,
     autoRefresh: Boolean(state.preferences.autoRefresh),
+    backgroundRefresh: Boolean(state.preferences.backgroundRefresh),
+    backgroundRefreshIntervalSec: state.preferences.backgroundRefreshIntervalSec || 1800,
     dailyCreditLimit:
       st.quota?.isLiveCredits && st.quota?.dailyCreditsLimit
         ? st.quota.dailyCreditsLimit
@@ -4187,17 +4266,40 @@ function openApiKeyModal(initialTab = null) {
     const maxRefreshesPerDay = Math.floor(limit / creditsPerRefresh);
     const projected24h = Math.round((86_400 / draft.refreshIntervalSec) * creditsPerRefresh);
     const projected8h = Math.round((28_800 / draft.refreshIntervalSec) * creditsPerRefresh);
+    const bgPullsPerDay = Math.round(86_400 / draft.backgroundRefreshIntervalSec);
+    const projectedBg24h = draft.backgroundRefresh
+      ? Math.round((86_400 / draft.backgroundRefreshIntervalSec) * creditsPerRefresh)
+      : 0;
+    const projectedCombined = draft.backgroundRefresh
+      ? draft.autoRefresh
+        ? draft.refreshIntervalSec < draft.backgroundRefreshIntervalSec
+          ? projected8h +
+            Math.round((57_600 / draft.backgroundRefreshIntervalSec) * creditsPerRefresh)
+          : projectedBg24h
+        : projectedBg24h
+      : projected8h;
     const usedPct = limit > 0 ? Math.min(100, (used / limit) * 100) : 0;
     const remainingPct = Math.max(0, 100 - usedPct);
 
+    const budgetProjection =
+      draft.backgroundRefresh && !draft.autoRefresh
+        ? projectedBg24h
+        : Math.max(projected24h, projectedBg24h);
+
     let budgetClass = "is-safe";
     let budgetLabel = "Within tier";
-    if (projected24h > limit) {
+    if (budgetProjection > limit) {
       budgetClass = "is-over";
-      budgetLabel = "Exceeds 24/7 tier";
-    } else if (projected24h > limit * 0.75) {
+      budgetLabel =
+        draft.backgroundRefresh && !draft.autoRefresh
+          ? "Exceeds tier"
+          : "Exceeds 24/7 tier";
+    } else if (budgetProjection > limit * 0.75) {
       budgetClass = "is-high";
-      budgetLabel = "High 24/7 usage";
+      budgetLabel =
+        draft.backgroundRefresh && !draft.autoRefresh
+          ? "High daily usage"
+          : "High 24/7 usage";
     }
 
     return {
@@ -4210,6 +4312,9 @@ function openApiKeyModal(initialTab = null) {
       maxRefreshesPerDay,
       projected24h,
       projected8h,
+      bgPullsPerDay,
+      projectedBg24h,
+      projectedCombined,
       remainingPct,
       budgetClass,
       budgetLabel,
@@ -4217,6 +4322,17 @@ function openApiKeyModal(initialTab = null) {
   }
 
   function renderQuotaBoxInner(q) {
+    const estLabel = draft.backgroundRefresh
+      ? draft.autoRefresh && draft.refreshIntervalSec < draft.backgroundRefreshIntervalSec
+        ? "Est. 8h view + 16h bg"
+        : "Est. background / day"
+      : "Est. 8h active / day";
+    const summaryLine = draft.backgroundRefresh
+      ? draft.autoRefresh
+        ? `24/7 viewing (${formatIntervalLabel(draft.refreshIntervalSec)}): <strong class="ck-num">${q.projected24h.toLocaleString()}</strong> · Bg (${formatIntervalLabel(draft.backgroundRefreshIntervalSec)}): <strong class="ck-num">${q.projectedBg24h.toLocaleString()} cr/day</strong>`
+        : `Background at <strong>${formatIntervalLabel(draft.backgroundRefreshIntervalSec)}</strong>: <strong class="ck-num">${q.projectedBg24h.toLocaleString()} cr/day</strong>`
+      : `24/7 continuous at <strong>${formatIntervalLabel(draft.refreshIntervalSec)}</strong>: <strong class="ck-num">${q.projected24h.toLocaleString()} cr/day</strong>`;
+
     return `
       <div class="ck-quota-bar-head">
         <strong>${st.quota?.isLiveCredits ? "Daily Credits Remaining (Live)" : "Daily Tier Allowance"}</strong>
@@ -4235,13 +4351,13 @@ function openApiKeyModal(initialTab = null) {
           <div class="ck-quota-stat-label">Per refresh (${q.listCredits} list + 1)</div>
         </div>
         <div class="ck-quota-stat">
-          <div class="ck-quota-stat-val">${q.projected8h.toLocaleString()}</div>
-          <div class="ck-quota-stat-label">Est. 8h active / day</div>
+          <div class="ck-quota-stat-val">${q.projectedCombined.toLocaleString()}</div>
+          <div class="ck-quota-stat-label">${estLabel}</div>
         </div>
       </div>
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:10px;font-size:12px">
         <span class="ck-muted">
-          24/7 continuous at <strong>${formatIntervalLabel(draft.refreshIntervalSec)}</strong>: <strong class="ck-num">${q.projected24h.toLocaleString()} cr/day</strong>
+          ${summaryLine}
           ${st.quota?.requestsToday ? ` · Used today: <strong>${st.quota.requestsToday.toLocaleString()}</strong>` : ""}
         </span>
         <span class="ck-budget-pill ${q.budgetClass}">${q.budgetLabel}</span>
@@ -4259,6 +4375,14 @@ function openApiKeyModal(initialTab = null) {
       [600, "10m"],
       [900, "15m"],
       [1800, "30m"],
+    ];
+    const bgIntervals = [
+      [900, "15m"],
+      [1800, "30m"],
+      [3600, "1h"],
+      [7200, "2h"],
+      [14400, "4h"],
+      [21600, "6h"],
     ];
     const tiers = [
       [10_000, "Free — 10,000 credits / day"],
@@ -4318,7 +4442,7 @@ function openApiKeyModal(initialTab = null) {
           </div>
 
           <div class="ck-field">
-            <label>Refresh Rate &amp; Server Cache TTL</label>
+            <label>While-Viewing Refresh Rate &amp; Server Cache TTL</label>
             <div class="ck-pill-grid is-six">
               ${intervals
                 .map(
@@ -4331,12 +4455,12 @@ function openApiKeyModal(initialTab = null) {
 
           <div class="ck-toggle-row">
             <div>
-              <div style="font-size:13px;font-weight:600">Auto-refresh active tab</div>
+              <div style="font-size:13px;font-weight:600">Auto-refresh while viewing</div>
               <div class="ck-muted" style="font-size:12px">
                 ${
                   draft.autoRefresh
-                    ? `Active: pulls fresh prices every ${formatIntervalLabel(draft.refreshIntervalSec)} while visible (pauses when hidden).`
-                    : `Currently off (manual refresh only). Turn on to auto-refresh every ${formatIntervalLabel(draft.refreshIntervalSec)}.`
+                    ? `Active: pulls fresh prices every ${formatIntervalLabel(draft.refreshIntervalSec)} while this tab is visible (pauses when hidden).`
+                    : `Currently off (manual refresh while viewing). Turn on to auto-refresh every ${formatIntervalLabel(draft.refreshIntervalSec)} while visible.`
                 }
               </div>
             </div>
@@ -4346,10 +4470,62 @@ function openApiKeyModal(initialTab = null) {
               class="ck-switch ${draft.autoRefresh ? "is-on" : ""}"
               role="switch"
               aria-checked="${draft.autoRefresh}"
-              aria-label="Toggle auto-refresh"
+              aria-label="Toggle auto-refresh while viewing"
             >
               <span class="ck-switch-thumb">${draft.autoRefresh ? "✓" : ""}</span>
             </button>
+          </div>
+
+          <div class="ck-toggle-card">
+            <div class="ck-toggle-card-head">
+              <div>
+                <div style="font-size:13px;font-weight:600">Background pull (when closed)</div>
+                <div class="ck-muted" style="font-size:12px">
+                  ${
+                    draft.backgroundRefresh
+                      ? `Active: server pulls every ${formatIntervalLabel(draft.backgroundRefreshIntervalSec)} (~${q.projectedBg24h.toLocaleString()} cr/day) so opening CoinKiwi shows recent data.`
+                      : `Off. Turn on so the server occasionally refreshes in the background even when no tab is open.`
+                  }
+                </div>
+              </div>
+              <button
+                type="button"
+                id="draft-bg-refresh"
+                class="ck-switch ${draft.backgroundRefresh ? "is-on" : ""}"
+                role="switch"
+                aria-checked="${draft.backgroundRefresh}"
+                aria-label="Toggle server background pull"
+              >
+                <span class="ck-switch-thumb">${draft.backgroundRefresh ? "✓" : ""}</span>
+              </button>
+            </div>
+            ${
+              draft.backgroundRefresh
+                ? `
+              <div class="ck-toggle-card-body">
+                <div class="ck-toggle-card-label-row">
+                  <span style="font-weight:600;color:var(--ck-text-secondary)">Background Pull Cadence</span>
+                  <span class="ck-muted ck-num">${q.bgPullsPerDay} pulls/day · ~${q.projectedBg24h.toLocaleString()} cr/day</span>
+                </div>
+                <div class="ck-pill-grid is-six">
+                  ${bgIntervals
+                    .map(
+                      ([sec, lbl]) =>
+                        `<button type="button" class="ck-chip-btn ${draft.backgroundRefreshIntervalSec === sec ? "is-active" : ""}" data-draft-bg-interval="${sec}">${lbl}</button>`,
+                    )
+                    .join("")}
+                </div>
+                ${
+                  st.quota?.lastBackgroundError
+                    ? `<div style="font-size:11.5px;margin-top:8px;color:var(--ck-warn)">${esc(st.quota.lastBackgroundError)}</div>`
+                    : st.quota?.lastBackgroundRefreshAt
+                      ? `<div class="ck-muted" style="font-size:11.5px;margin-top:8px">Last background pull: ${esc(timeAgo(st.quota.lastBackgroundRefreshAt))} (${esc(formatExactRefreshTime(st.quota.lastBackgroundRefreshAt))})</div>`
+                      : ""
+                }
+              </div>
+            `
+                : ""
+            }
           </div>
 
           <div class="ck-field">
@@ -4525,6 +4701,20 @@ function openApiKeyModal(initialTab = null) {
         renderModal();
       });
 
+      document.getElementById("draft-bg-refresh")?.addEventListener("click", () => {
+        draft.backgroundRefresh = !draft.backgroundRefresh;
+        renderModal();
+      });
+
+      root.querySelectorAll("[data-draft-bg-interval]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          draft.backgroundRefreshIntervalSec = Number(
+            btn.getAttribute("data-draft-bg-interval"),
+          );
+          renderModal();
+        });
+      });
+
       document.getElementById("draft-credit-tier")?.addEventListener("change", (e) => {
         draft.dailyCreditLimit = Number(e.target.value) || 10_000;
         renderModal();
@@ -4540,9 +4730,12 @@ function openApiKeyModal(initialTab = null) {
             coinLimit: draft.coinLimit,
             refreshIntervalSec: draft.refreshIntervalSec,
             autoRefresh: draft.autoRefresh,
+            backgroundRefresh: draft.backgroundRefresh,
+            backgroundRefreshIntervalSec: draft.backgroundRefreshIntervalSec,
             dailyCreditLimit: draft.dailyCreditLimit,
           });
           scheduleAutoRefresh();
+          updateFooterTimestamp();
           closeModal();
           await loadAllData({ forceRefresh: coinLimitChanged });
         } catch (err) {
@@ -5463,9 +5656,12 @@ async function boot() {
 
   window.addEventListener("popstate", () => renderCurrentRoute());
 
-  // When returning to a hidden tab after the refresh interval has elapsed, refresh immediately.
+  // When returning to a hidden tab/PWA: update timestamps immediately, trigger an
+  // active-tab auto-refresh if elapsed, or quietly sync fresher server-side
+  // background-pulled data from /api/bootstrap with zero upstream API calls.
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState !== "visible") return;
+    updateFooterTimestamp();
     if (
       state.preferences.autoRefresh &&
       state.status?.configured &&
@@ -5475,6 +5671,53 @@ async function boot() {
       !isLoadingData
     ) {
       loadAllData({ forceRefresh: true, isAuto: true });
+      return;
+    }
+
+    const now = Date.now();
+    if (
+      state.preferences.backgroundRefresh &&
+      state.status?.configured &&
+      !state.status?.previewGatewayMode &&
+      !isLoadingData &&
+      now - lastVisibilitySyncAt >= 15_000
+    ) {
+      lastVisibilitySyncAt = now;
+      apiJson("/api/bootstrap")
+        .then((snap) => {
+          if (!snap) return;
+          if (snap.status) state.status = snap.status;
+          const serverMarketsAt = snap.markets?.meta?.fetchedAt || 0;
+          const localMarketsAt = state.markets?.meta?.fetchedAt || 0;
+          const serverOverviewAt = snap.overview?.meta?.fetchedAt || 0;
+          const localOverviewAt = state.overview?.meta?.fetchedAt || 0;
+          let changed = false;
+          if (snap.markets?.coins && serverMarketsAt > localMarketsAt) {
+            state.markets = snap.markets;
+            prevPrices = new Map(snap.markets.coins.map((c) => [c.code, c.rate]));
+            changed = true;
+          }
+          if (snap.overview && serverOverviewAt > localOverviewAt) {
+            state.overview = snap.overview;
+            state.fearAndGreed = snap.overview.fearAndGreed || null;
+            changed = true;
+          }
+          if (snap.extraCoins && typeof snap.extraCoins === "object") {
+            for (const [code, coin] of Object.entries(snap.extraCoins)) {
+              if (coin && typeof coin === "object" && Number.isFinite(coin.rate) && coin.rate > 0) {
+                state.extraCoins[code] = { ...(state.extraCoins[code] || {}), ...coin };
+              }
+            }
+          }
+          if (changed) {
+            saveClientSnapshot();
+            renderTopBar();
+            renderCurrentRoute();
+          } else {
+            updateFooterTimestamp();
+          }
+        })
+        .catch(() => {});
     }
   });
 

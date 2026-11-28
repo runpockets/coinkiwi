@@ -248,6 +248,8 @@ test("GET /health returns 200 JSON and serves SPA + static assets", async (t) =>
     if (path === "/") {
       const html = await res.text();
       assert.match(html, /id="sample-watermark-overlay"/);
+      assert.match(html, /id="topbar-updated"/);
+      assert.match(html, /id="topbar-updated-time"/);
       assert.match(html, /SAMPLE DATA\. ADD API KEY/);
     }
   }
@@ -1055,4 +1057,149 @@ test("PWA manifest and SPA HTML sync status-bar theme-color with saved theme pre
   const darkHtml = await (await fetch(`${base}/`)).text();
   assert.match(darkHtml, /<html lang="en" data-theme="dark">/);
   assert.match(darkHtml, /id="theme-color-meta" content="#111827"/);
+});
+
+test("background refresh preferences validate, persist across restarts, and keep separate viewing controls", async (t) => {
+  const dataDir = await makeDataDir(t);
+  const first = await startPocket(t, { dataDir });
+
+  const defaults = await (await fetch(`${first.base}/api/preferences`)).json();
+  assert.equal(defaults.autoRefresh, false);
+  assert.equal(defaults.refreshIntervalSec, 180);
+  assert.equal(defaults.backgroundRefresh, false);
+  assert.equal(defaults.backgroundRefreshIntervalSec, 1800);
+
+  // Invalid background interval is ignored while valid values persist independently of viewing refresh.
+  const updated = await (
+    await fetch(`${first.base}/api/preferences`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        autoRefresh: false,
+        refreshIntervalSec: 300,
+        backgroundRefresh: true,
+        backgroundRefreshIntervalSec: 3600,
+      }),
+    })
+  ).json();
+  assert.equal(updated.autoRefresh, false);
+  assert.equal(updated.refreshIntervalSec, 300);
+  assert.equal(updated.backgroundRefresh, true);
+  assert.equal(updated.backgroundRefreshIntervalSec, 3600);
+
+  const ignoredInvalid = await (
+    await fetch(`${first.base}/api/preferences`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ backgroundRefreshIntervalSec: 42 }),
+    })
+  ).json();
+  assert.equal(ignoredInvalid.backgroundRefreshIntervalSec, 3600);
+
+  await first.pocket.close();
+
+  const second = await startPocket(t, { dataDir });
+  const persisted = await (await fetch(`${second.base}/api/preferences`)).json();
+  assert.equal(persisted.autoRefresh, false);
+  assert.equal(persisted.refreshIntervalSec, 300);
+  assert.equal(persisted.backgroundRefresh, true);
+  assert.equal(persisted.backgroundRefreshIntervalSec, 3600);
+});
+
+test("server-side background pull refreshes cache autonomously so /api/bootstrap opens with recent data", async (t) => {
+  const dataDir = await makeDataDir(t);
+  const lcw = await startMockLcw(t);
+  const fng = await startMockGateway(t);
+
+  const { base } = await startPocket(t, {
+    dataDir,
+    env: { LIVECOINWATCH_API_KEY: VALID_KEY },
+    lcwBaseUrl: lcw.baseUrl,
+    fngUrl: fng.baseUrl,
+    backgroundPollIntervalOverrideMs: 200,
+  });
+
+  // Disabled by default: wait longer than override interval and confirm zero upstream calls occur.
+  await new Promise((r) => setTimeout(r, 260));
+  assert.equal(lcw.calls.length, 0);
+
+  // Enable background pull while keeping while-viewing autoRefresh OFF.
+  const prefRes = await fetch(`${base}/api/preferences`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      autoRefresh: false,
+      backgroundRefresh: true,
+      backgroundRefreshIntervalSec: 1800,
+    }),
+  });
+  assert.equal(prefRes.status, 200);
+
+  // Wait for the first background pull to complete (poll up to 2s).
+  const deadline = Date.now() + 2000;
+  let status = null;
+  while (Date.now() < deadline) {
+    status = await (await fetch(`${base}/api/status`)).json();
+    if (status.quota?.lastBackgroundRefreshAt) break;
+    await new Promise((r) => setTimeout(r, 40));
+  }
+
+  assert.ok(status?.quota?.lastBackgroundRefreshAt, "expected background pull to run");
+  assert.equal(status.quota.backgroundRefresh, true);
+  assert.equal(status.quota.backgroundRefreshIntervalSec, 1800);
+  assert.equal(status.quota.projectedBackgroundCredits24h, Math.round((86_400 / 1800) * 11));
+  assert.equal(status.quota.lastBackgroundError, null);
+  assert.ok(lcw.calls.some((c) => c.url === "/coins/list"));
+  assert.ok(lcw.calls.some((c) => c.url === "/overview"));
+
+  // Opening the app now gets fresh cached data from /api/bootstrap with zero extra upstream calls.
+  const callsBeforeBoot = lcw.calls.length;
+  const boot = await (await fetch(`${base}/api/bootstrap`)).json();
+  assert.equal(lcw.calls.length, callsBeforeBoot);
+  assert.equal(boot.markets?.meta?.isSample, false);
+  assert.equal(boot.markets?.coins?.[0]?.code, "BTC");
+  assert.equal(boot.overview?.overview?.cap, 2_250_000_000_000);
+  assert.equal(boot.needsRefresh.markets, false);
+  assert.equal(boot.needsRefresh.overview, false);
+
+  // Disabling background pull cancels future scheduled pulls.
+  await fetch(`${base}/api/preferences`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ backgroundRefresh: false }),
+  });
+  const disabledStatus = await (await fetch(`${base}/api/status`)).json();
+  assert.equal(disabledStatus.quota.backgroundRefresh, false);
+  assert.equal(disabledStatus.quota.nextBackgroundRefreshAt, null);
+  const callsAfterDisable = lcw.calls.length;
+  await new Promise((r) => setTimeout(r, 280));
+  assert.equal(lcw.calls.length, callsAfterDisable);
+});
+
+test("background pull does not run in preview gateway mode or without an API key", async (t) => {
+  const dataDir = await makeDataDir(t);
+  const lcw = await startMockLcw(t);
+  const gw = await startMockGateway(t);
+
+  const { base } = await startPocket(t, {
+    dataDir,
+    env: {
+      LIVECOINWATCH_API_KEY: VALID_KEY,
+      POCKETS_HTTPS_GATEWAY: gw.baseUrl,
+    },
+    lcwBaseUrl: lcw.baseUrl,
+    backgroundPollIntervalOverrideMs: 120,
+  });
+
+  await fetch(`${base}/api/preferences`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ backgroundRefresh: true }),
+  });
+
+  await new Promise((r) => setTimeout(r, 220));
+  assert.equal(lcw.calls.length, 0);
+  const st = await (await fetch(`${base}/api/status`)).json();
+  assert.equal(st.quota.lastBackgroundRefreshAt, null);
+  assert.equal(st.quota.nextBackgroundRefreshAt, null);
 });

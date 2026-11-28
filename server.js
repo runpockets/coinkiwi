@@ -169,6 +169,7 @@ export function createPocket(options = {}) {
   const market = createMarketService({
     store,
     env,
+    backgroundPollIntervalOverrideMs: options.backgroundPollIntervalOverrideMs,
     clientOptions: {
       baseUrl: options.lcwBaseUrl,
       fngUrl: options.fngUrl,
@@ -238,6 +239,7 @@ export function createPocket(options = {}) {
         if (method === "PUT" && pathname === "/api/preferences") {
           const body = await readJsonBody(req);
           const prefs = await store.updatePreferences(body);
+          await market.syncBackgroundRefresh();
           sendJson(res, 200, prefs);
           return;
         }
@@ -430,6 +432,7 @@ export function createPocket(options = {}) {
         server.once("error", onError);
         server.listen(port, host, () => {
           server.removeListener("error", onError);
+          market.startBackgroundRefresh();
           resolveListen();
         });
       });
@@ -438,6 +441,7 @@ export function createPocket(options = {}) {
       return server.address();
     },
     close() {
+      market.stopBackgroundRefresh();
       if (!closing) {
         closing = new Promise((resolveClose, rejectClose) => {
           server.close((err) => (err ? rejectClose(err) : resolveClose()));
