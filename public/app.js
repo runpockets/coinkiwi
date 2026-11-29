@@ -4327,11 +4327,36 @@ function openApiKeyModal(initialTab = null) {
         ? "Est. 8h view + 16h bg"
         : "Est. background / day"
       : "Est. 8h active / day";
-    const summaryLine = draft.backgroundRefresh
-      ? draft.autoRefresh
-        ? `24/7 viewing (${formatIntervalLabel(draft.refreshIntervalSec)}): <strong class="ck-num">${q.projected24h.toLocaleString()}</strong> · Bg (${formatIntervalLabel(draft.backgroundRefreshIntervalSec)}): <strong class="ck-num">${q.projectedBg24h.toLocaleString()} cr/day</strong>`
-        : `Background at <strong>${formatIntervalLabel(draft.backgroundRefreshIntervalSec)}</strong>: <strong class="ck-num">${q.projectedBg24h.toLocaleString()} cr/day</strong>`
-      : `24/7 continuous at <strong>${formatIntervalLabel(draft.refreshIntervalSec)}</strong>: <strong class="ck-num">${q.projected24h.toLocaleString()} cr/day</strong>`;
+    const summaryParts = [];
+    if (draft.backgroundRefresh && draft.autoRefresh) {
+      summaryParts.push(
+        `<span class="ck-quota-foot-item">24/7 (${formatIntervalLabel(draft.refreshIntervalSec)}): <strong class="ck-num">${q.projected24h.toLocaleString()}</strong></span>`,
+        `<span class="ck-quota-foot-item">Bg (${formatIntervalLabel(draft.backgroundRefreshIntervalSec)}): <strong class="ck-num">${q.projectedBg24h.toLocaleString()}/d</strong></span>`,
+      );
+      if (st.quota?.requestsToday) {
+        summaryParts.push(
+          `<span class="ck-quota-foot-item">Used: <strong class="ck-num">${st.quota.requestsToday.toLocaleString()}</strong></span>`,
+        );
+      }
+    } else if (draft.backgroundRefresh) {
+      summaryParts.push(
+        `<span class="ck-quota-foot-item">Background (${formatIntervalLabel(draft.backgroundRefreshIntervalSec)}): <strong class="ck-num">${q.projectedBg24h.toLocaleString()} cr/day</strong></span>`,
+      );
+      if (st.quota?.requestsToday) {
+        summaryParts.push(
+          `<span class="ck-quota-foot-item">Used today: <strong class="ck-num">${st.quota.requestsToday.toLocaleString()}</strong></span>`,
+        );
+      }
+    } else {
+      summaryParts.push(
+        `<span class="ck-quota-foot-item">24/7 at <strong>${formatIntervalLabel(draft.refreshIntervalSec)}</strong>: <strong class="ck-num">${q.projected24h.toLocaleString()} cr/day</strong></span>`,
+      );
+      if (st.quota?.requestsToday) {
+        summaryParts.push(
+          `<span class="ck-quota-foot-item">Used today: <strong class="ck-num">${st.quota.requestsToday.toLocaleString()}</strong></span>`,
+        );
+      }
+    }
 
     return `
       <div class="ck-quota-bar-head">
@@ -4355,11 +4380,10 @@ function openApiKeyModal(initialTab = null) {
           <div class="ck-quota-stat-label">${estLabel}</div>
         </div>
       </div>
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:10px;font-size:12px">
-        <span class="ck-muted">
-          ${summaryLine}
-          ${st.quota?.requestsToday ? ` · Used today: <strong>${st.quota.requestsToday.toLocaleString()}</strong>` : ""}
-        </span>
+      <div class="ck-quota-foot">
+        <div class="ck-quota-foot-meta ck-muted">
+          ${summaryParts.join(`<span aria-hidden="true">·</span>`)}
+        </div>
         <span class="ck-budget-pill ${q.budgetClass}">${q.budgetLabel}</span>
       </div>
     `;
