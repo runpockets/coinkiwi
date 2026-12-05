@@ -228,9 +228,15 @@ select {
 .ck-delta {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: 3px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+}
+
+.ck-delta-arrow {
+  display: inline-block;
+  font-size: 0.68em;
+  line-height: 1;
 }
 
 .ck-fng-extreme-fear,
@@ -868,6 +874,32 @@ select {
   width: 16px;
   height: 16px;
   cursor: pointer;
+  flex-shrink: 0;
+}
+
+.ck-mobile-only-block {
+  display: none;
+}
+
+.ck-check-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding-right: 10px;
+}
+
+.ck-check-hint {
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--ck-text-muted);
+  line-height: 1.3;
+}
+
+.ck-pop-divider {
+  height: 1px;
+  background: var(--ck-divider);
+  margin: 8px 0 10px;
 }
 
 /* ==================== Main Content Spacing ==================== */
@@ -1701,6 +1733,28 @@ select {
   margin-right: 3px;
   font-size: 9px;
   color: var(--ck-text);
+}
+
+.ck-markets-table .ck-sort-arrow {
+  margin-right: 0;
+  margin-left: 3px;
+  vertical-align: middle;
+}
+
+.ck-markets-table th.is-sorted {
+  color: var(--ck-text);
+}
+
+.ck-desktop-col-hidden {
+  display: none;
+}
+
+.ck-cap-compact {
+  display: none;
+}
+
+.ck-markets-table tbody tr.ck-coin-row {
+  cursor: pointer;
 }
 
 .ck-table td {
@@ -3389,11 +3443,156 @@ select {
     box-shadow: 0 12px 32px rgba(15, 23, 42, 0.24);
   }
 
+  .ck-mobile-only-block {
+    display: block;
+  }
+
+  .ck-pop-col-list.is-mobile-compact-on {
+    opacity: 0.5;
+  }
+
   /* Mobile Sticky Table (Star + # + Coin pinned on left, Price/1h/etc scroll smoothly) */
   .ck-table-wrap {
     margin: 0 -14px;
     width: calc(100% + 28px);
     -webkit-overflow-scrolling: touch;
+  }
+
+  /* Compact Mobile Markets Table: clean 5-column fit (#, Coin, Price, 24H, Market Cap) */
+  .ck-markets-table-wrap.is-mobile-compact {
+    overflow-x: hidden;
+  }
+
+  .ck-markets-table.is-mobile-compact {
+    width: 100%;
+    table-layout: fixed;
+  }
+
+  .ck-markets-table.is-mobile-compact .ck-col-desktop-only {
+    display: none;
+  }
+
+  .ck-markets-table.is-mobile-compact .ck-col-h24,
+  .ck-markets-table.is-mobile-compact .ck-col-cap {
+    display: table-cell;
+  }
+
+  .ck-markets-table.is-mobile-compact .ck-cap-full {
+    display: none;
+  }
+
+  .ck-markets-table.is-mobile-compact .ck-cap-compact {
+    display: inline;
+  }
+
+  .ck-markets-table.is-mobile-compact th {
+    height: 36px;
+    padding: 0 3px;
+    font-size: 11.5px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    color: var(--ck-text-muted);
+    border-bottom-color: var(--ck-divider);
+  }
+
+  .ck-markets-table.is-mobile-compact th.is-sorted {
+    color: var(--ck-text);
+    font-weight: 700;
+  }
+
+  .ck-markets-table.is-mobile-compact th.ck-col-h24 {
+    text-transform: uppercase;
+  }
+
+  .ck-markets-table.is-mobile-compact td {
+    height: 52px;
+    padding: 0 3px;
+    font-size: 13.5px;
+    border-bottom-color: var(--ck-divider);
+  }
+
+  [data-theme="dark"] .ck-markets-table.is-mobile-compact td {
+    border-bottom-color: rgba(148, 163, 184, 0.08);
+  }
+
+  .ck-markets-table.is-mobile-compact tbody tr:active td {
+    background: var(--ck-surface-hover);
+  }
+
+  .ck-markets-table.is-mobile-compact .ck-col-rank,
+  .ck-markets-table.is-mobile-compact .ck-col-coin {
+    position: static;
+    left: auto;
+    z-index: auto;
+    box-shadow: none;
+  }
+
+  .ck-markets-table.is-mobile-compact .ck-col-rank {
+    width: 32px;
+    min-width: 32px;
+    padding-left: max(12px, env(safe-area-inset-left)) !important;
+    padding-right: 2px !important;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--ck-text-muted);
+  }
+
+  .ck-markets-table.is-mobile-compact .ck-col-coin {
+    width: auto;
+    min-width: 0;
+    max-width: none;
+    padding-left: 6px !important;
+    padding-right: 4px !important;
+  }
+
+  .ck-markets-table.is-mobile-compact .ck-col-price {
+    width: clamp(84px, 23.5vw, 134px);
+    font-weight: 500;
+  }
+
+  .ck-markets-table.is-mobile-compact td.ck-col-price {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .ck-markets-table.is-mobile-compact .ck-col-h24 {
+    width: clamp(60px, 17vw, 96px);
+    font-size: 13px;
+  }
+
+  .ck-markets-table.is-mobile-compact th.ck-col-cap,
+  .ck-markets-table.is-mobile-compact td.ck-col-cap {
+    width: clamp(94px, 25.5vw, 136px);
+    padding-left: 2px !important;
+    padding-right: max(12px, env(safe-area-inset-right)) !important;
+    font-weight: 500;
+  }
+
+  .ck-markets-table.is-mobile-compact td.ck-col-cap {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .ck-markets-table.is-mobile-compact th.ck-col-cap {
+    font-weight: 600;
+  }
+
+  .ck-markets-table.is-mobile-compact th.ck-col-cap.is-sorted {
+    font-weight: 700;
+  }
+
+  .ck-markets-table.is-mobile-compact .ck-coin-cell {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .ck-markets-table.is-mobile-compact .ck-coin-meta {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
   }
 
   .ck-table th {
@@ -3987,6 +4186,79 @@ select {
     background: var(--ck-brand-soft);
     border-color: var(--ck-brand);
     color: var(--ck-brand-hover);
+  }
+}
+
+@media (max-width: 539px) {
+  .ck-markets-table.is-mobile-compact .ck-coin-name {
+    display: none;
+  }
+
+  .ck-markets-table.is-mobile-compact .ck-coin-meta {
+    display: block;
+  }
+
+  .ck-markets-table.is-mobile-compact .ck-coin-code {
+    display: block;
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--ck-text);
+    line-height: 1.25;
+    letter-spacing: -0.01em;
+    max-width: 100%;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+@media (max-width: 380px) {
+  .ck-markets-table.is-mobile-compact th {
+    font-size: 11px;
+  }
+
+  .ck-markets-table.is-mobile-compact td {
+    font-size: 12.5px;
+  }
+
+  .ck-markets-table.is-mobile-compact .ck-col-rank {
+    width: 28px;
+    min-width: 28px;
+    padding-left: max(10px, env(safe-area-inset-left)) !important;
+    font-size: 11.5px;
+  }
+
+  .ck-markets-table.is-mobile-compact .ck-col-coin {
+    padding-left: 4px !important;
+  }
+
+  .ck-markets-table.is-mobile-compact .ck-coin-cell {
+    gap: 6px;
+  }
+
+  .ck-markets-table.is-mobile-compact .ck-coin-avatar {
+    width: 22px;
+    height: 22px;
+    font-size: 9px;
+  }
+
+  .ck-markets-table.is-mobile-compact .ck-coin-code {
+    font-size: 13px;
+  }
+
+  .ck-markets-table.is-mobile-compact .ck-col-price {
+    width: clamp(80px, 23.5vw, 90px);
+  }
+
+  .ck-markets-table.is-mobile-compact .ck-col-h24 {
+    width: clamp(58px, 17vw, 66px);
+    font-size: 12px;
+  }
+
+  .ck-markets-table.is-mobile-compact th.ck-col-cap,
+  .ck-markets-table.is-mobile-compact td.ck-col-cap {
+    width: clamp(90px, 25.5vw, 98px);
+    padding-right: max(10px, env(safe-area-inset-right)) !important;
   }
 }
 

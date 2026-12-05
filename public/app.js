@@ -44,6 +44,24 @@ const CURRENCIES = {
   BTC: { symbol: "₿", code: "BTC" },
 };
 
+const MOBILE_COMPACT_KEY = "coinkiwi_mobile_compact";
+
+function loadMobileCompactPref() {
+  try {
+    return window.localStorage?.getItem(MOBILE_COMPACT_KEY) !== "0";
+  } catch {
+    return true;
+  }
+}
+
+function saveMobileCompactPref(enabled) {
+  try {
+    window.localStorage?.setItem(MOBILE_COMPACT_KEY, enabled ? "1" : "0");
+  } catch {
+    // Storage unavailable.
+  }
+}
+
 const state = {
   status: null,
   preferences: {
@@ -99,6 +117,7 @@ const state = {
   sortKey: "rank",
   sortDir: "asc",
   page: 1,
+  mobileCompact: loadMobileCompactPref(),
   filterOpen: false,
   filter: createDefaultFilterState(),
   // Coin detail view state
@@ -570,7 +589,7 @@ function formatDeltaHtml(pct, suffix = "") {
   const isUp = rounded >= 0;
   const cls = isUp ? "ck-up" : "ck-down";
   const arrow = isUp ? "▲" : "▼";
-  return `<span class="ck-delta ${cls}">${arrow} ${Math.abs(rounded).toFixed(1)}%${suffix ? ` ${esc(suffix)}` : ""}</span>`;
+  return `<span class="ck-delta ${cls}"><span class="ck-delta-arrow" aria-hidden="true">${arrow}</span><span>${Math.abs(rounded).toFixed(1)}%${suffix ? ` ${esc(suffix)}` : ""}</span></span>`;
 }
 
 function displayCode(code) {
@@ -1783,8 +1802,12 @@ function renderMarketsResultsHtml(filtered) {
 
   const sortArrow = (k) => {
     if (state.sortKey !== k) return "";
-    return `<span class="ck-sort-arrow">${state.sortDir === "asc" ? "▲" : "▼"}</span>`;
+    return `<span class="ck-sort-arrow" aria-hidden="true">${state.sortDir === "asc" ? "▲" : "▼"}</span>`;
   };
+  const sortCls = (k) => (state.sortKey === k ? "is-sortable is-sorted" : "is-sortable");
+  const compactCls = state.mobileCompact ? " is-mobile-compact" : "";
+  const h24DesktopHidden = cols.h24 ? "" : " ck-desktop-col-hidden";
+  const capDesktopHidden = cols.cap ? "" : " ck-desktop-col-hidden";
 
   if (pageCoins.length === 0) {
     return {
@@ -1799,24 +1822,24 @@ function renderMarketsResultsHtml(filtered) {
   }
 
   const html = `
-    <div class="ck-table-wrap">
-      <table class="ck-table">
+    <div class="ck-table-wrap ck-markets-table-wrap${compactCls}">
+      <table class="ck-table ck-markets-table${compactCls}">
         <thead>
           <tr>
-            <th class="ck-col-star is-left" aria-label="Watchlist"></th>
-            <th class="ck-col-rank is-left is-sortable" data-sort="rank">${sortArrow("rank")}#</th>
+            <th class="ck-col-star ck-col-desktop-only is-left" aria-label="Watchlist"></th>
+            <th class="ck-col-rank is-left ${sortCls("rank")}" data-sort="rank">#${sortArrow("rank")}</th>
             <th class="ck-col-coin is-left">Coin</th>
-            <th class="is-sortable" data-sort="price">${sortArrow("price")}Price</th>
-            ${cols.h1 ? `<th class="is-sortable" data-sort="h1">${sortArrow("h1")}1h</th>` : ""}
-            ${cols.h24 ? `<th class="is-sortable" data-sort="h24">${sortArrow("h24")}24h</th>` : ""}
-            ${cols.d7 ? `<th class="is-sortable" data-sort="d7">${sortArrow("d7")}7d</th>` : ""}
-            ${cols.d30 ? `<th class="is-sortable" data-sort="d30">${sortArrow("d30")}30d</th>` : ""}
-            ${cols.volume ? `<th class="is-sortable" data-sort="volume">${sortArrow("volume")}24h Volume</th>` : ""}
-            ${cols.liquidity ? `<th class="is-sortable" data-sort="liquidity">${sortArrow("liquidity")}Liquidity</th>` : ""}
-            ${cols.cap ? `<th class="is-sortable" data-sort="cap">${sortArrow("cap")}Market Cap</th>` : ""}
-            ${cols.fdv ? `<th class="is-sortable" data-sort="fdv">${sortArrow("fdv")}FDV</th>` : ""}
-            ${cols.mcapFdv ? `<th class="is-sortable" data-sort="mcapFdv">${sortArrow("mcapFdv")}MCap / FDV</th>` : ""}
-            ${cols.sparkline ? `<th>Last 7 Days</th>` : ""}
+            <th class="ck-col-price ${sortCls("price")}" data-sort="price">Price${sortArrow("price")}</th>
+            ${cols.h1 ? `<th class="ck-col-desktop-only ${sortCls("h1")}" data-sort="h1">1h${sortArrow("h1")}</th>` : ""}
+            <th class="ck-col-h24${h24DesktopHidden} ${sortCls("h24")}" data-sort="h24">24h${sortArrow("h24")}</th>
+            ${cols.d7 ? `<th class="ck-col-desktop-only ${sortCls("d7")}" data-sort="d7">7d${sortArrow("d7")}</th>` : ""}
+            ${cols.d30 ? `<th class="ck-col-desktop-only ${sortCls("d30")}" data-sort="d30">30d${sortArrow("d30")}</th>` : ""}
+            ${cols.volume ? `<th class="ck-col-desktop-only ${sortCls("volume")}" data-sort="volume">24h Volume${sortArrow("volume")}</th>` : ""}
+            ${cols.liquidity ? `<th class="ck-col-desktop-only ${sortCls("liquidity")}" data-sort="liquidity">Liquidity${sortArrow("liquidity")}</th>` : ""}
+            <th class="ck-col-cap${capDesktopHidden} ${sortCls("cap")}" data-sort="cap">Market Cap${sortArrow("cap")}</th>
+            ${cols.fdv ? `<th class="ck-col-desktop-only ${sortCls("fdv")}" data-sort="fdv">FDV${sortArrow("fdv")}</th>` : ""}
+            ${cols.mcapFdv ? `<th class="ck-col-desktop-only ${sortCls("mcapFdv")}" data-sort="mcapFdv">MCap / FDV${sortArrow("mcapFdv")}</th>` : ""}
+            ${cols.sparkline ? `<th class="ck-col-desktop-only">Last 7 Days</th>` : ""}
           </tr>
         </thead>
         <tbody>
@@ -1825,9 +1848,10 @@ function renderMarketsResultsHtml(filtered) {
               const starred = watchSet.has(coin.code);
               const sparkUp = (coin.changes.d7 ?? coin.changes.h24 ?? 0) >= 0;
               const ratio = cols.mcapFdv ? getCoinMcapFdvRatio(coin) : null;
+              const ticker = displayCode(coin.code);
               return `
-                <tr data-coin-row="${esc(coin.code)}">
-                  <td class="ck-col-star is-left">
+                <tr class="ck-coin-row" data-coin-row="${esc(coin.code)}">
+                  <td class="ck-col-star ck-col-desktop-only is-left">
                     <button
                       type="button"
                       class="ck-star-btn ${starred ? "is-starred" : ""}"
@@ -1838,37 +1862,33 @@ function renderMarketsResultsHtml(filtered) {
                   </td>
                   <td class="ck-col-rank is-left">${coin.rank}</td>
                   <td class="ck-col-coin is-left">
-                    <a href="/coins/${encodeURIComponent(coin.code)}" class="ck-coin-cell" data-link>
+                    <a href="/coins/${encodeURIComponent(coin.code)}" class="ck-coin-cell" data-link title="${esc(coin.name)}" aria-label="${esc(`${coin.name} (${ticker})`)}">
                       ${renderAvatar(coin)}
                       <span class="ck-coin-meta">
                         <span class="ck-coin-name">${esc(coin.name)}</span>
-                        <span class="ck-coin-code">${esc(displayCode(coin.code))}</span>
+                        <span class="ck-coin-code">${esc(ticker)}</span>
                       </span>
                     </a>
                   </td>
-                  <td class="ck-price-cell ${priceFlash.get(coin.code) === "up" ? "ck-flash-up" : priceFlash.get(coin.code) === "down" ? "ck-flash-down" : ""}">${esc(formatPrice(coin.rate, cur))}</td>
-                  ${cols.h1 ? `<td>${formatDeltaHtml(coin.changes.h1)}</td>` : ""}
-                  ${cols.h24 ? `<td>${formatDeltaHtml(coin.changes.h24)}</td>` : ""}
-                  ${cols.d7 ? `<td>${formatDeltaHtml(coin.changes.d7)}</td>` : ""}
-                  ${cols.d30 ? `<td>${formatDeltaHtml(coin.changes.d30)}</td>` : ""}
-                  ${cols.volume ? `<td>${esc(formatWholeCurrency(coin.volume, cur))}</td>` : ""}
-                  ${cols.liquidity ? `<td>${coin.liquidity > 0 ? esc(formatCompactCurrency(coin.liquidity, cur)) : `<span class="ck-muted">—</span>`}</td>` : ""}
-                  ${
-                    cols.cap
-                      ? `<td>${
-                          coin.cap > 0
-                            ? esc(formatWholeCurrency(coin.cap, cur))
-                            : coin.fdv > 0
-                              ? `<span class="ck-muted" title="Circulating market cap unverified · FDV: ${esc(formatWholeCurrency(coin.fdv, cur))}">—</span>`
-                              : `<span class="ck-muted" title="Circulating market cap unavailable">—</span>`
-                        }</td>`
-                      : ""
-                  }
-                  ${cols.fdv ? `<td>${coin.fdv > 0 ? esc(formatWholeCurrency(coin.fdv, cur)) : `<span class="ck-muted">—</span>`}</td>` : ""}
-                  ${cols.mcapFdv ? `<td>${ratio !== null ? esc(Math.min(ratio, 99.99).toFixed(2)) : `<span class="ck-muted">—</span>`}</td>` : ""}
+                  <td class="ck-col-price ck-price-cell ${priceFlash.get(coin.code) === "up" ? "ck-flash-up" : priceFlash.get(coin.code) === "down" ? "ck-flash-down" : ""}">${esc(formatPrice(coin.rate, cur))}</td>
+                  ${cols.h1 ? `<td class="ck-col-desktop-only">${formatDeltaHtml(coin.changes.h1)}</td>` : ""}
+                  <td class="ck-col-h24${h24DesktopHidden}">${formatDeltaHtml(coin.changes.h24)}</td>
+                  ${cols.d7 ? `<td class="ck-col-desktop-only">${formatDeltaHtml(coin.changes.d7)}</td>` : ""}
+                  ${cols.d30 ? `<td class="ck-col-desktop-only">${formatDeltaHtml(coin.changes.d30)}</td>` : ""}
+                  ${cols.volume ? `<td class="ck-col-desktop-only">${esc(formatWholeCurrency(coin.volume, cur))}</td>` : ""}
+                  ${cols.liquidity ? `<td class="ck-col-desktop-only">${coin.liquidity > 0 ? esc(formatCompactCurrency(coin.liquidity, cur)) : `<span class="ck-muted">—</span>`}</td>` : ""}
+                  <td class="ck-col-cap${capDesktopHidden}">${
+                    coin.cap > 0
+                      ? `<span class="ck-cap-full">${esc(formatWholeCurrency(coin.cap, cur))}</span><span class="ck-cap-compact">${esc(formatCompactCurrency(coin.cap, cur))}</span>`
+                      : coin.fdv > 0
+                        ? `<span class="ck-muted" title="Circulating market cap unverified · FDV: ${esc(formatWholeCurrency(coin.fdv, cur))}">—</span>`
+                        : `<span class="ck-muted" title="Circulating market cap unavailable">—</span>`
+                  }</td>
+                  ${cols.fdv ? `<td class="ck-col-desktop-only">${coin.fdv > 0 ? esc(formatWholeCurrency(coin.fdv, cur)) : `<span class="ck-muted">—</span>`}</td>` : ""}
+                  ${cols.mcapFdv ? `<td class="ck-col-desktop-only">${ratio !== null ? esc(Math.min(ratio, 99.99).toFixed(2)) : `<span class="ck-muted">—</span>`}</td>` : ""}
                   ${
                     cols.sparkline
-                      ? `<td data-spark-cell="${esc(coin.code)}">${renderSparklineSvg(estimateSparklinePoints(coin), sparkUp)}</td>`
+                      ? `<td class="ck-col-desktop-only" data-spark-cell="${esc(coin.code)}">${renderSparklineSvg(estimateSparklinePoints(coin), sparkUp)}</td>`
                       : ""
                   }
                 </tr>
@@ -1921,6 +1941,17 @@ function bindMarketsResultsEvents(container, totalPages) {
       e.stopPropagation();
       const code = btn.getAttribute("data-star");
       await toggleWatchlist(code);
+    });
+  });
+
+  container.querySelectorAll("tr[data-coin-row]").forEach((row) => {
+    row.addEventListener("click", (e) => {
+      if (e.defaultPrevented) return;
+      if (e.target.closest("a, button, input, select")) return;
+      const sel = window.getSelection?.();
+      if (sel && String(sel).trim().length > 0) return;
+      const code = row.getAttribute("data-coin-row");
+      if (code) navigate(`/coins/${encodeURIComponent(code)}`);
     });
   });
 
@@ -4195,19 +4226,40 @@ function toggleCustomizePopover() {
     sparkline: "Last 7 Days Sparkline",
   };
   pop.innerHTML = `
-    <p class="ck-pop-title">Visible Table Columns</p>
-    ${Object.entries(labels)
-      .map(
-        ([k, label]) => `
-      <label class="ck-check-row">
-        <span>${label}</span>
-        <input type="checkbox" data-col-toggle="${k}" ${state.preferences.columns[k] ? "checked" : ""} />
+    <div class="ck-mobile-only-block">
+      <label class="ck-check-row ck-check-row-featured">
+        <span class="ck-check-text">
+          <strong>Compact Mobile Table</strong>
+          <span class="ck-check-hint">Fit #, Coin, Price, 24H &amp; Market Cap on screen</span>
+        </span>
+        <input type="checkbox" id="toggle-mobile-compact" ${state.mobileCompact ? "checked" : ""} />
       </label>
-    `,
-      )
-      .join("")}
+      <div class="ck-pop-divider"></div>
+    </div>
+    <p class="ck-pop-title">Visible Table Columns</p>
+    <div class="ck-pop-col-list${state.mobileCompact ? " is-mobile-compact-on" : ""}">
+      ${Object.entries(labels)
+        .map(
+          ([k, label]) => `
+        <label class="ck-check-row">
+          <span>${label}</span>
+          <input type="checkbox" data-col-toggle="${k}" ${state.preferences.columns[k] ? "checked" : ""} />
+        </label>
+      `,
+        )
+        .join("")}
+    </div>
   `;
   pop.classList.remove("ck-hidden");
+
+  pop.querySelector("#toggle-mobile-compact")?.addEventListener("change", (e) => {
+    state.mobileCompact = Boolean(e.target.checked);
+    saveMobileCompactPref(state.mobileCompact);
+    pop
+      .querySelector(".ck-pop-col-list")
+      ?.classList.toggle("is-mobile-compact-on", state.mobileCompact);
+    refreshMarketsResultsInPlace();
+  });
 
   pop.querySelectorAll("[data-col-toggle]").forEach((cb) => {
     cb.addEventListener("change", async () => {
