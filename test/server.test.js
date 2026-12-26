@@ -1203,3 +1203,194 @@ test("background pull does not run in preview gateway mode or without an API key
   assert.equal(st.quota.lastBackgroundRefreshAt, null);
   assert.equal(st.quota.nextBackgroundRefreshAt, null);
 });
+
+test("background pull detects wall-clock jumps after OS/VM sleep and persists lastBackgroundRefreshAt across restarts", async (t) => {
+  const dataDir = await makeDataDir(t);
+  const lcw = await startMockLcw(t);
+  const fng = await startMockGateway(t);
+  let clockOffsetMs = 0;
+  const nowFn = () => Date.now() + clockOffsetMs;
+
+  const first = await startPocket(t, {
+    dataDir,
+    env: { LIVECOINWATCH_API_KEY: VALID_KEY },
+    lcwBaseUrl: lcw.baseUrl,
+    fngUrl: fng.baseUrl,
+    backgroundMaxTickMs: 40,
+    nowFn,
+  });
+
+  // Enable real 1h cadence (3600s) with no interval override.
+  const prefRes = await fetch(`${first.base}/api/preferences`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      autoRefresh: false,
+      backgroundRefresh: true,
+      backgroundRefreshIntervalSec: 3600,
+    }),
+  });
+  assert.equal(prefRes.status, 200);
+
+  // Wait for initial pull (cache empty -> fires in <= 1.5s).
+  let status = null;
+  const firstDeadline = Date.now() + 3500;
+  while (Date.now() < firstDeadline) {
+    status = await (await fetch(`${first.base}/api/status`)).json();
+    if (status.quota?.lastBackgroundRefreshAt) break;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  const firstRefreshAt = status?.quota?.lastBackgroundRefreshAt;
+  assert.ok(firstRefreshAt > 0, "expected initial background pull");
+  assert.ok(
+    status.quota.nextBackgroundRefreshAt >= firstRefreshAt + 3_590_000,
+    "expected next pull scheduled ~1h later",
+  );
+
+  const listCallsBeforeSleep = lcw.calls.filter((c) => c.url === "/coins/list").length;
+  assert.ok(listCallsBeforeSleep >= 1);
+
+  // Simulate 18 hours of host/VM suspend where wall clock jumps ahead while
+  // monotonic timers did not advance during sleep.
+  const sleepJumpMs = 18 * 60 * 60 * 1000;
+  clockOffsetMs += sleepJumpMs;
+
+  // Wait autonomously (without hitting any HTTP endpoint first) for the capped
+  // 40ms wall-clock watchdog tick to notice the 18h jump and pull fresh data.
+  const wakeDeadline = Date.now() + 2000;
+  while (Date.now() < wakeDeadline) {
+    if (lcw.calls.filter((c) => c.url === "/coins/list").length > listCallsBeforeSleep) {
+      break;
+    }
+    await new Promise((r) => setTimeout(r, 30));
+  }
+  assert.ok(
+    lcw.calls.filter((c) => c.url === "/coins/list").length > listCallsBeforeSleep,
+    "expected background pull to fire autonomously after wall-clock jump",
+  );
+
+  // Wait briefly for pull completion & state persistence.
+  const afterWakeDeadline = Date.now() + 2000;
+  while (Date.now() < afterWakeDeadline) {
+    status = await (await fetch(`${first.base}/api/status`)).json();
+    if (status.quota?.lastBackgroundRefreshAt >= firstRefreshAt + sleepJumpMs) break;
+    await new Promise((r) => setTimeout(r, 30));
+  }
+  const afterWakeAt = status.quota.lastBackgroundRefreshAt;
+  assert.ok(afterWakeAt >= firstRefreshAt + sleepJumpMs);
+  assert.equal(status.quota.lastBackgroundError, null);
+
+  await first.pocket.close();
+
+  // Restart on the same dataDir: lastBackgroundRefreshAt should persist across restarts.
+  const second = await startPocket(t, {
+    dataDir,
+    env: { LIVECOINWATCH_API_KEY: VALID_KEY },
+    lcwBaseUrl: lcw.baseUrl,
+    fngUrl: fng.baseUrl,
+    backgroundMaxTickMs: 40,
+    nowFn,
+  });
+  const restartedStatus = await (await fetch(`${second.base}/api/status`)).json();
+  assert.equal(restartedStatus.quota.lastBackgroundRefreshAt, afterWakeAt);
+  assert.equal(restartedStatus.quota.lastBackgroundError, null);
+});
+
+test("background pull surfaces transient upstream errors and recovers automatically", async (t) => {
+  const dataDir = await makeDataDir(t);
+  const fng = await startMockGateway(t);
+  let failUpstream = true;
+
+  const flakyServer = createServer(async (req, res) => {
+    for await (const _ of req) {
+      // drain
+    }
+    res.setHeader("content-type", "application/json");
+    if (req.url === "/credits") {
+      res.end(JSON.stringify({ dailyCreditsRemaining: 9900, dailyCreditsLimit: 10000 }));
+      return;
+    }
+    if (failUpstream) {
+      res.statusCode = 503;
+      res.end(JSON.stringify({ error: { status: 503, description: "Upstream busy" } }));
+      return;
+    }
+    if (req.url === "/overview") {
+      res.end(
+        JSON.stringify({
+          cap: 2_100_000_000_000,
+          volume: 80_000_000_000,
+          liquidity: 10_000_000_000,
+          btcDominance: 0.55,
+        }),
+      );
+      return;
+    }
+    if (req.url === "/overview/history") {
+      res.end(JSON.stringify([]));
+      return;
+    }
+    if (req.url === "/coins/list") {
+      res.end(
+        JSON.stringify([
+          {
+            code: "BTC",
+            name: "Bitcoin",
+            rank: 1,
+            rate: 65000,
+            volume: 30_000_000_000,
+            cap: 1_280_000_000_000,
+            delta: { hour: 1.01, day: 1.02, week: 1.05 },
+          },
+        ]),
+      );
+      return;
+    }
+    res.end(JSON.stringify([]));
+  });
+  await new Promise((resolve) => flakyServer.listen(0, "127.0.0.1", resolve));
+  t.after(
+    () =>
+      new Promise((resolve) => {
+        flakyServer.close(resolve);
+        flakyServer.closeIdleConnections();
+      }),
+  );
+  const flakyBase = `http://127.0.0.1:${flakyServer.address().port}`;
+
+  const { base } = await startPocket(t, {
+    dataDir,
+    env: { LIVECOINWATCH_API_KEY: VALID_KEY },
+    lcwBaseUrl: flakyBase,
+    fngUrl: fng.baseUrl,
+    backgroundPollIntervalOverrideMs: 120,
+    backgroundMaxTickMs: 40,
+  });
+
+  await fetch(`${base}/api/preferences`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ backgroundRefresh: true }),
+  });
+
+  // Wait for the failed attempt to record lastBackgroundError.
+  let status = null;
+  const errDeadline = Date.now() + 3000;
+  while (Date.now() < errDeadline) {
+    status = await (await fetch(`${base}/api/status`)).json();
+    if (status.quota?.lastBackgroundError) break;
+    await new Promise((r) => setTimeout(r, 40));
+  }
+  assert.ok(status?.quota?.lastBackgroundError, "expected background error to be recorded");
+
+  // Restore upstream and confirm the scheduler retries and clears the error.
+  failUpstream = false;
+  const okDeadline = Date.now() + 3000;
+  while (Date.now() < okDeadline) {
+    status = await (await fetch(`${base}/api/status`)).json();
+    if (status.quota?.lastBackgroundRefreshAt && !status.quota?.lastBackgroundError) break;
+    await new Promise((r) => setTimeout(r, 40));
+  }
+  assert.ok(status?.quota?.lastBackgroundRefreshAt, "expected automatic recovery pull");
+  assert.equal(status.quota.lastBackgroundError, null);
+});

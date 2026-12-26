@@ -141,6 +141,8 @@ let stickyScrollHandler = null;
 let autoRefreshTimer = null;
 let nextAutoRefreshAt = 0;
 let lastVisibilitySyncAt = 0;
+let consecutiveLoadErrors = 0;
+let retryLoadTimer = null;
 let isLoadingData = false;
 let prevPrices = new Map();
 let priceFlash = new Map();
@@ -4593,10 +4595,10 @@ function openApiKeyModal(initialTab = null) {
                 </div>
                 ${
                   st.quota?.lastBackgroundError
-                    ? `<div style="font-size:11.5px;margin-top:8px;color:var(--ck-warn)">${esc(st.quota.lastBackgroundError)}</div>`
+                    ? `<div id="draft-bg-status-note" style="font-size:11.5px;margin-top:8px;color:var(--ck-warn)">${esc(st.quota.lastBackgroundError)}</div>`
                     : st.quota?.lastBackgroundRefreshAt
-                      ? `<div class="ck-muted" style="font-size:11.5px;margin-top:8px">Last background pull: ${esc(timeAgo(st.quota.lastBackgroundRefreshAt))} (${esc(formatExactRefreshTime(st.quota.lastBackgroundRefreshAt))})</div>`
-                      : ""
+                      ? `<div id="draft-bg-status-note" class="ck-muted" style="font-size:11.5px;margin-top:8px">Last background pull: ${esc(timeAgo(st.quota.lastBackgroundRefreshAt))} (${esc(formatExactRefreshTime(st.quota.lastBackgroundRefreshAt))})</div>`
+                      : `<div id="draft-bg-status-note" class="ck-muted ck-hidden" style="font-size:11.5px;margin-top:8px"></div>`
                 }
               </div>
             `
@@ -4874,6 +4876,28 @@ function openApiKeyModal(initialTab = null) {
   }
 
   renderModal();
+
+  // Quietly refresh server status so "Last background pull" / errors in an open
+  // Controls modal are always current without clobbering unsaved draft edits.
+  apiJson("/api/status")
+    .then((freshStatus) => {
+      if (!freshStatus) return;
+      state.status = freshStatus;
+      saveClientSnapshot();
+      const note = document.getElementById("draft-bg-status-note");
+      if (!note) return;
+      if (freshStatus.quota?.lastBackgroundError) {
+        note.classList.remove("ck-muted", "ck-hidden");
+        note.style.color = "var(--ck-warn)";
+        note.textContent = freshStatus.quota.lastBackgroundError;
+      } else if (freshStatus.quota?.lastBackgroundRefreshAt) {
+        note.classList.remove("ck-hidden");
+        note.classList.add("ck-muted");
+        note.style.color = "";
+        note.textContent = `Last background pull: ${timeAgo(freshStatus.quota.lastBackgroundRefreshAt)} (${formatExactRefreshTime(freshStatus.quota.lastBackgroundRefreshAt)})`;
+      }
+    })
+    .catch(() => {});
 }
 
 function openHoldingModal(coin) {
@@ -5412,7 +5436,7 @@ function updateRefreshCountdownUi() {
   if (mBtn) mBtn.title = title;
 }
 
-function scheduleAutoRefresh() {
+function scheduleAutoRefresh(overrideDelayMs = null) {
   if (autoRefreshTimer) {
     clearInterval(autoRefreshTimer);
     autoRefreshTimer = null;
@@ -5433,7 +5457,13 @@ function scheduleAutoRefresh() {
     return;
   }
 
-  nextAutoRefreshAt = Date.now() + sec * 1000;
+  const delayMs =
+    typeof overrideDelayMs === "number" &&
+    Number.isFinite(overrideDelayMs) &&
+    overrideDelayMs > 0
+      ? Math.min(overrideDelayMs, sec * 1000)
+      : sec * 1000;
+  nextAutoRefreshAt = Date.now() + delayMs;
   updateRefreshCountdownUi();
 
   autoRefreshTimer = setInterval(() => {
@@ -5478,6 +5508,10 @@ function refreshFxInBackground() {
 
 async function loadAllData({ forceRefresh = false, isAuto = false } = {}) {
   if (isLoadingData) return;
+  if (retryLoadTimer) {
+    clearTimeout(retryLoadTimer);
+    retryLoadTimer = null;
+  }
   isLoadingData = true;
   const refreshBtn = document.getElementById("btn-refresh");
   const mobileRefreshBtn = document.getElementById("btn-mobile-refresh");
@@ -5549,10 +5583,29 @@ async function loadAllData({ forceRefresh = false, isAuto = false } = {}) {
     if (forceRefresh || route.name === "portfolio") {
       ensurePortfolioCoinQuotes({ forceRefresh });
     }
+    consecutiveLoadErrors = 0;
     scheduleAutoRefresh();
   } catch {
-    // Keep existing UI data intact on transient auto-refresh failure and reschedule.
-    scheduleAutoRefresh();
+    // Keep existing UI data intact on transient wake/network failure and retry
+    // quickly (10s -> 20s -> 40s) rather than waiting a full viewing interval.
+    consecutiveLoadErrors += 1;
+    const retryMs = Math.min(
+      10_000 * 2 ** Math.min(consecutiveLoadErrors - 1, 2),
+      (Number(state.preferences.refreshIntervalSec) || 180) * 1000,
+    );
+    if (state.preferences.autoRefresh) {
+      scheduleAutoRefresh(retryMs);
+    } else {
+      scheduleAutoRefresh();
+      if (consecutiveLoadErrors <= 3) {
+        retryLoadTimer = setTimeout(() => {
+          retryLoadTimer = null;
+          if (document.visibilityState === "visible" && !isLoadingData) {
+            loadAllData({ forceRefresh: false });
+          }
+        }, retryMs);
+      }
+    }
   } finally {
     isLoadingData = false;
     if (refreshBtn) refreshBtn.classList.remove("is-spinning");
@@ -5792,8 +5845,45 @@ async function boot() {
           } else {
             updateFooterTimestamp();
           }
+
+          // If the host/VM was asleep and the server's cached data is older than
+          // the configured background pull cadence, pull fresh prices right away.
+          const bgIntervalMs = (state.preferences.backgroundRefreshIntervalSec || 1800) * 1000;
+          const latestMarketsAt = state.markets?.meta?.fetchedAt || 0;
+          if (
+            !isLoadingData &&
+            document.visibilityState === "visible" &&
+            snap.needsRefresh?.markets &&
+            (!latestMarketsAt || Date.now() - latestMarketsAt >= bgIntervalMs)
+          ) {
+            loadAllData({ forceRefresh: false });
+          }
         })
         .catch(() => {});
+    }
+  });
+
+  // Recover immediately when network connectivity returns (e.g. after laptop wake).
+  window.addEventListener("online", () => {
+    if (
+      document.visibilityState !== "visible" ||
+      isLoadingData ||
+      !state.status?.configured ||
+      state.status?.previewGatewayMode
+    ) {
+      return;
+    }
+    const latestMarketsAt = state.markets?.meta?.fetchedAt || 0;
+    const activeIntervalMs = state.preferences.autoRefresh
+      ? (Number(state.preferences.refreshIntervalSec) || 180) * 1000
+      : state.preferences.backgroundRefresh
+        ? (Number(state.preferences.backgroundRefreshIntervalSec) || 1800) * 1000
+        : 0;
+    const isOverdue =
+      activeIntervalMs > 0 &&
+      (!latestMarketsAt || Date.now() - latestMarketsAt >= activeIntervalMs);
+    if (consecutiveLoadErrors > 0 || isOverdue) {
+      loadAllData({ forceRefresh: false });
     }
   });
 

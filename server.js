@@ -170,6 +170,8 @@ export function createPocket(options = {}) {
     store,
     env,
     backgroundPollIntervalOverrideMs: options.backgroundPollIntervalOverrideMs,
+    backgroundMaxTickMs: options.backgroundMaxTickMs,
+    nowFn: options.nowFn,
     clientOptions: {
       baseUrl: options.lcwBaseUrl,
       fngUrl: options.fngUrl,
