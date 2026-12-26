@@ -18,3 +18,4 @@ lines added since the last Update as that version's summary.
 - Fit #, Coin, Price, 24H, and compact Market Cap cleanly on the mobile markets table
 - Bump CoinKiwi release version to 1.1.1
 - Fix background pull recovery after OS/VM sleep, persist last pull time, and add wake retries
+- Bump CoinKiwi release version to 1.1.2
